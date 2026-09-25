@@ -1,0 +1,23 @@
+Node.js Middleware
+
+Middleware in Node.js is a function that runs between receiving an HTTP request and sending the response. Middleware can read or modify the request and response objects, end the request-response cycle, or call the next middleware function. In Express, middleware is commonly registered with app.use(). A middleware function receives req, res, and next arguments.
+
+React useEffect
+
+React useEffect is a Hook used to synchronize a component with an external system. It runs after React renders the component. The dependency array controls when the effect runs: an empty array runs it after the initial render, and dependencies make it run when those values change. An effect can return a cleanup function.
+
+MongoDB CRUD
+
+CRUD means Create, Read, Update, and Delete. In MongoDB, create operations insert documents, read operations query documents, update operations change existing documents, and delete operations remove documents. MongoDB stores data as BSON documents inside collections.
+
+Python Basics
+
+Python is a high-level programming language known for readable syntax. Variables do not require explicit type declarations. Common data types include strings, integers, floating-point numbers, lists, dictionaries, tuples, and booleans.
+
+FastAPI
+
+FastAPI is a Python web framework for building APIs. It uses Python type hints to validate request data and generate OpenAPI documentation. The interactive Swagger UI is usually available at the /docs route.
+
+Retrieval Augmented Generation
+
+Retrieval Augmented Generation, or RAG, retrieves relevant documents from a knowledge base and provides them as context to a language model. The model then generates an answer using that retrieved context. This helps the assistant answer questions about a specific collection of documents.
