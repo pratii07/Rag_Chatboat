@@ -1,14 +1,10 @@
-import sys
 import os
-
-# Add project root directory to Python path
-sys.path.append(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
 from fastapi import FastAPI, HTTPException
 from fastapi.middleware.cors import CORSMiddleware
 from pydantic import BaseModel, Field
 
-from rag_chat import ask_rag
+from .rag_chat import ask_rag
 
 
 app = FastAPI(title="LearnAI RAG API")
@@ -23,19 +19,20 @@ class AskResponse(BaseModel):
     answer: str
 
 
-# Allow React frontend to communicate with FastAPI
+frontend_origins = [
+    origin.strip().rstrip("/")
+    for origin in os.getenv("FRONTEND_ORIGINS", "").split(",")
+    if origin.strip()
+]
+
 app.add_middleware(
     CORSMiddleware,
-    allow_origins=[
-        "http://localhost:5173",
-        "http://127.0.0.1:5173",
-        "http://0.0.0.0:5173",
-    ],
+    allow_origins=frontend_origins,
+    allow_origin_regex=r"http://(localhost|127\.0\.0\.1):\d+",
     allow_credentials=True,
     allow_methods=["*"],
     allow_headers=["*"],
 )
-
 
 @app.get("/")
 def home():
@@ -51,7 +48,10 @@ def ask_question(data: AskRequest):
     if not question:
         raise HTTPException(status_code=422, detail="Question is required")
 
-    answer = ask_rag(question)
+    try:
+        answer = ask_rag(question)
+    except RuntimeError as exc:
+        raise HTTPException(status_code=503, detail=str(exc)) from exc
 
     return {
         "question": question,

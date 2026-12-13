@@ -19,6 +19,8 @@ import {
 
 import "./App.css";
 
+const API_BASE_URL = (import.meta.env.VITE_API_URL || "http://localhost:8000").replace(/\/$/, "");
+
 function App() {
   const [input, setInput] = useState("");
   const [messages, setMessages] = useState([]);
@@ -47,7 +49,7 @@ function App() {
 
     try {
       // Send request to FastAPI
-      const response = await fetch("http://localhost:8000/ask", {
+      const response = await fetch(`${API_BASE_URL}/ask`, {
         method: "POST",
         headers: {
           "Content-Type": "application/json",
@@ -58,7 +60,8 @@ function App() {
       });
 
       if (!response.ok) {
-        throw new Error("Server error");
+        const errorData = await response.json().catch(() => ({}));
+        throw new Error(errorData.detail || `Server error (${response.status})`);
       }
 
       const data = await response.json();
@@ -77,7 +80,7 @@ function App() {
         ...prev,
         {
           role: "assistant",
-          content:
+          content: error.message ||
             "Sorry, I couldn't connect to the LearnAI server. Please make sure FastAPI is running.",
         },
       ]);

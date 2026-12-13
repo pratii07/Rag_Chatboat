@@ -1,5 +1,7 @@
 import os
+
 import chromadb
+import redis
 from chromadb.utils import embedding_functions
 
 
@@ -7,7 +9,7 @@ from chromadb.utils import embedding_functions
 # 1. ChromaDB
 # --------------------------------
 
-PROJECT_ROOT = os.path.dirname(os.path.abspath(__file__))
+PROJECT_ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 
 client = chromadb.PersistentClient(
     path=os.path.join(PROJECT_ROOT, "chroma_db")
@@ -143,3 +145,17 @@ for filename in os.listdir(DATA_FOLDER):
 
 
 print("\nIngestion completed!")
+
+try:
+    cache = redis.Redis.from_url(
+        os.getenv("REDIS_URL", "redis://localhost:6379/0"),
+        decode_responses=True,
+        socket_connect_timeout=1,
+        socket_timeout=1,
+    )
+    cache_keys = list(cache.scan_iter(match="rag:answer:*"))
+    if cache_keys:
+        cache.delete(*cache_keys)
+    print("Redis answer cache cleared.")
+except redis.RedisError:
+    print("Redis unavailable; answer cache was not cleared.")
