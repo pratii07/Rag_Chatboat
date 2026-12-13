@@ -8,7 +8,7 @@ import redis
 from dotenv import load_dotenv
 from openai import OpenAI
 from pymilvus import MilvusClient
-from sentence_transformers import SentenceTransformer
+from fastembed import TextEmbedding
 
 
 # ==========================================
@@ -23,18 +23,23 @@ load_dotenv(os.path.join(PROJECT_ROOT, ".env"))
 
 
 # ==========================================
-# Zilliz Configuration
+# Configuration
 # ==========================================
 
 COLLECTION_NAME = "knowledge_base"
+EMBEDDING_MODEL_NAME = "sentence-transformers/all-MiniLM-L6-v2"
 
 zilliz_client = None
 embedding_model = None
 redis_client = None
+deepseek_client = None
 
+
+# ==========================================
+# Zilliz Connection
+# ==========================================
 
 def get_zilliz_client():
-    """Connect to Zilliz Cloud only when needed."""
 
     global zilliz_client
 
@@ -62,36 +67,44 @@ def get_zilliz_client():
 
 
 # ==========================================
-# Embedding Model
+# FastEmbed Model
 # ==========================================
 
 def get_embedding_model():
-    """Load the embedding model only when needed."""
 
     global embedding_model
 
     if embedding_model is None:
 
         try:
-            embedding_model = SentenceTransformer(
-                "all-MiniLM-L6-v2"
+
+            embedding_model = TextEmbedding(
+                model_name=EMBEDDING_MODEL_NAME
             )
 
         except Exception as exc:
 
             raise RuntimeError(
-                "Could not load all-MiniLM-L6-v2 embedding model."
+                "Could not load FastEmbed model."
             ) from exc
 
     return embedding_model
 
 
+def generate_embedding(text):
+
+    model = get_embedding_model()
+
+    embedding = next(model.embed([text]))
+
+    return embedding.tolist()
+
+
 # ==========================================
-# Redis Configuration
+# Redis Connection
 # ==========================================
 
 def get_redis_client():
-    """Create Redis client once."""
 
     global redis_client
 
@@ -106,14 +119,39 @@ def get_redis_client():
             redis_url,
             decode_responses=True,
             socket_connect_timeout=1,
-            socket_timeout=1,
+            socket_timeout=1
         )
 
     return redis_client
 
 
 # ==========================================
-# Cache Functions
+# DeepSeek Connection
+# ==========================================
+
+def get_deepseek_client():
+
+    global deepseek_client
+
+    if deepseek_client is None:
+
+        api_key = os.getenv("DEEPSEEK_API_KEY")
+
+        if not api_key:
+            raise RuntimeError(
+                "DEEPSEEK_API_KEY is missing."
+            )
+
+        deepseek_client = OpenAI(
+            api_key=api_key,
+            base_url="https://api.deepseek.com"
+        )
+
+    return deepseek_client
+
+
+# ==========================================
+# Redis Cache Functions
 # ==========================================
 
 def normalize_question(question):
@@ -139,11 +177,13 @@ def get_answer_cache_key(question):
 def get_cached_answer(question):
 
     try:
+
         return get_redis_client().get(
             get_answer_cache_key(question)
         )
 
     except redis.RedisError:
+
         return None
 
 
@@ -152,7 +192,7 @@ def cache_answer(question, answer):
     try:
 
         ttl = int(
-            os.getenv("REDIS_CACHE_TTL_SECONDS", "3600")
+            os.getenv("REDIS_CACHE_TTL_SECONDS", "100")
         )
 
         get_redis_client().setex(
@@ -162,18 +202,17 @@ def cache_answer(question, answer):
         )
 
     except (redis.RedisError, ValueError):
+
         pass
 
 
 # ==========================================
-# RAG Function
+# Main RAG Function
 # ==========================================
 
 def ask_rag(question):
 
-    # --------------------------------------
     # 1. Check Redis Cache
-    # --------------------------------------
 
     cached_answer = get_cached_answer(question)
 
@@ -186,20 +225,12 @@ def ask_rag(question):
     print("Redis cache miss")
 
 
-    # --------------------------------------
     # 2. Generate Question Embedding
-    # --------------------------------------
 
-    model = get_embedding_model()
-
-    question_embedding = model.encode(
-        question
-    ).tolist()
+    question_embedding = generate_embedding(question)
 
 
-    # --------------------------------------
-    # 3. Search Documents in Zilliz
-    # --------------------------------------
+    # 3. Search Zilliz
 
     client = get_zilliz_client()
 
@@ -220,13 +251,7 @@ def ask_rag(question):
     )
 
 
-    # --------------------------------------
-    # 4. Show Retrieved Documents
-    # --------------------------------------
-
-    print("\n" + "=" * 50)
-    print("RETRIEVED DOCUMENTS")
-    print("=" * 50)
+    # 4. Retrieve Relevant Documents
 
     relevant_documents = []
 
@@ -244,15 +269,12 @@ def ask_rag(question):
         print(f"Similarity Score: {score}")
         print(f"Content: {document}")
 
-        # COSINE similarity: higher score means more similar.
         if document and score >= 0.35:
 
             relevant_documents.append(document)
 
 
-    # --------------------------------------
     # 5. Check Relevant Information
-    # --------------------------------------
 
     if not relevant_documents:
 
@@ -266,24 +288,12 @@ def ask_rag(question):
         return answer
 
 
-    # --------------------------------------
-    # 6. Create Context
-    # --------------------------------------
+    # 6. Prepare Context
 
-    context = "\n\n".join(
-        relevant_documents
-    )
-
-    print("\n" + "=" * 50)
-    print("CONTEXT SENT TO DEEPSEEK")
-    print("=" * 50)
-
-    print(context)
+    context = "\n\n".join(relevant_documents)
 
 
-    # --------------------------------------
-    # 7. Create RAG Prompt
-    # --------------------------------------
+    # 7. Create Prompt
 
     prompt = f"""
 You are a helpful programming learning assistant.
@@ -308,24 +318,9 @@ Answer:
 """
 
 
-    # --------------------------------------
-    # 8. Send Context to DeepSeek
-    # --------------------------------------
+    # 8. Call DeepSeek
 
-    api_key = os.getenv("DEEPSEEK_API_KEY")
-
-    if not api_key:
-
-        raise RuntimeError(
-            "DEEPSEEK_API_KEY is missing from the root .env file."
-        )
-
-    deepseek_client = OpenAI(
-        api_key=api_key,
-        base_url="https://api.deepseek.com"
-    )
-
-    response = deepseek_client.chat.completions.create(
+    response = get_deepseek_client().chat.completions.create(
         model="deepseek-chat",
         messages=[
             {
@@ -341,9 +336,7 @@ Answer:
     )
 
 
-    # --------------------------------------
-    # 9. Return Final Answer
-    # --------------------------------------
+    # 9. Return Answer
 
     answer = response.choices[0].message.content
 

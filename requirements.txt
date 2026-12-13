@@ -2,6 +2,6 @@ fastapi
 openai
 python-dotenv
 redis
-sentence-transformers
+fastembed
 uvicorn[standard]
 pymilvus
