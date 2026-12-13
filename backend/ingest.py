@@ -1,38 +1,42 @@
+
 import os
-
-import chromadb
 import redis
-from chromadb.utils import embedding_functions
+
+from dotenv import load_dotenv
+from pymilvus import MilvusClient
+from sentence_transformers import SentenceTransformer
 
 
 # --------------------------------
-# 1. ChromaDB
+# 1. Load Environment Variables
 # --------------------------------
+
+load_dotenv()
 
 PROJECT_ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 
-client = chromadb.PersistentClient(
-    path=os.path.join(PROJECT_ROOT, "chroma_db")
+# --------------------------------
+# 2. Zilliz Cloud Connection
+# --------------------------------
+
+client = MilvusClient(
+    uri=os.getenv("ZILLIZ_URI"),
+    token=os.getenv("ZILLIZ_TOKEN")
 )
 
+COLLECTION_NAME = "knowledge_base"
 
-# --------------------------------
-# 2. Embedding Model
-# --------------------------------
+if not client.has_collection(COLLECTION_NAME):
+    raise Exception(f"Collection '{COLLECTION_NAME}' does not exist!")
 
-embedding_function = embedding_functions.SentenceTransformerEmbeddingFunction(
-    model_name="all-MiniLM-L6-v2"
-)
+print(f"Connected to Zilliz collection: {COLLECTION_NAME}")
 
 
 # --------------------------------
-# 3. Collection
+# 3. Embedding Model
 # --------------------------------
 
-collection = client.get_or_create_collection(
-    name="knowledge_base",
-    embedding_function=embedding_function
-)
+embedding_model = SentenceTransformer("all-MiniLM-L6-v2")
 
 
 # --------------------------------
@@ -41,7 +45,6 @@ collection = client.get_or_create_collection(
 
 def create_chunks(text, max_chars=250):
 
-    # Empty lines ke basis par paragraphs banayenge
     paragraphs = [
         paragraph.strip()
         for paragraph in text.split("\n\n")
@@ -53,7 +56,6 @@ def create_chunks(text, max_chars=250):
 
     for paragraph in paragraphs:
 
-        # Agar current chunk mein paragraph add kar sakte hain
         if len(current_chunk) + len(paragraph) <= max_chars:
 
             if current_chunk:
@@ -63,25 +65,23 @@ def create_chunks(text, max_chars=250):
 
         else:
 
-            # Current chunk save karo
             if current_chunk:
                 chunks.append(current_chunk)
 
-            # New chunk
             current_chunk = paragraph
 
-    # Last chunk
     if current_chunk:
         chunks.append(current_chunk)
 
     return chunks
-
 
 # --------------------------------
 # 5. Read Documents
 # --------------------------------
 
 DATA_FOLDER = os.path.join(PROJECT_ROOT, "data")
+
+primary_key = 1
 
 for filename in os.listdir(DATA_FOLDER):
 
@@ -93,69 +93,79 @@ for filename in os.listdir(DATA_FOLDER):
     with open(file_path, "r", encoding="utf-8") as file:
         text = file.read()
 
-
     # --------------------------------
     # 6. Create Chunks
     # --------------------------------
 
     chunks = create_chunks(text)
 
-
     # --------------------------------
     # 7. Prepare Data
     # --------------------------------
 
-    ids = []
-    documents = []
-    metadatas = []
+    records = []
 
     for i, chunk in enumerate(chunks):
 
-        chunk_id = f"{filename}_{i}"
 
-        ids.append(chunk_id)
+        embedding = embedding_model.encode(chunk).tolist()
 
-        documents.append(chunk)
-
-        metadatas.append({
+        records.append({
+            "primary_key": primary_key,
+            "vector": embedding,
+            "text": chunk,
             "source": filename,
             "chunk_id": i
         })
-
+        primary_key += 1
 
     # --------------------------------
-    # 8. Store in ChromaDB
+    # 8. Store in Zilliz
     # --------------------------------
 
-    collection.add(
-        ids=ids,
-        documents=documents,
-        metadatas=metadatas
-    )
-
+    if records:
+        client.insert(
+            collection_name=COLLECTION_NAME,
+            data=records
+        )
 
     print(f"{filename} → {len(chunks)} chunks added")
 
-    # Chunks ko bhi screen par dekhenge
     for i, chunk in enumerate(chunks):
-
         print(f"\n  Chunk {i}:")
-
         print(chunk)
 
 
 print("\nIngestion completed!")
 
+
+# --------------------------------
+# 9. Clear Redis Cache
+# --------------------------------
+
 try:
+
     cache = redis.Redis.from_url(
         os.getenv("REDIS_URL", "redis://localhost:6379/0"),
         decode_responses=True,
         socket_connect_timeout=1,
         socket_timeout=1,
     )
+
     cache_keys = list(cache.scan_iter(match="rag:answer:*"))
+
     if cache_keys:
         cache.delete(*cache_keys)
+
     print("Redis answer cache cleared.")
+
 except redis.RedisError:
+
     print("Redis unavailable; answer cache was not cleared.")
+
+
+# --------------------------------
+# 10. Close Zilliz Connection
+# --------------------------------
+
+client.close()
